@@ -192,7 +192,8 @@ export function buildConcreteWall(world, place, o = {}) {
 
 export function buildPillar(world, place, o = {}) {
   const w = o.width ?? 0.6, h = o.height ?? 3;
-  const n = 2, ny = Math.round(h / 0.4);
+  // voxels stay ~0.3–0.4 m whatever the size, so stiffness and mass per beam stay sane
+  const n = Math.max(2, Math.round(w / 0.3)), ny = Math.max(1, Math.round(h / 0.4));
   const vb = buildVoxelBody({
     size: [w / n, h / ny, w / n],
     voxels: boxVoxels(n, ny, n, scaled(MATERIALS.concrete, (o.strength ?? 1) * 1.5), '#8e8e8a'),
@@ -235,7 +236,7 @@ export function buildCrate(world, place, o = {}) {
 }
 
 export function buildCrateStack(world, place, o = {}) {
-  const s = o.size ?? 0.8, gap = 2 * NODE_R + 0.01;
+  const s = o.size ?? 0.8, gap = NODE_R + 0.005; // contact distance is one node radius
   const rows = o.rows ?? 3;
   const bodies = [];
   const c = Math.cos(place.yaw || 0), sn = Math.sin(place.yaw || 0);

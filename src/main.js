@@ -21,7 +21,17 @@ const state = {
   friction: 0.9,
 };
 const veh = { preset: '轿车', ...VEHICLE_PRESETS['轿车'] };
-const obs = { strength: 1, width: 6, height: 2.4, rows: 7, cols: 9, rampAngle: 15, rampLength: 8 };
+const obs = { strength: 1, wallWidth: 6, wallHeight: 2.4, poleHeight: 5, brickCols: 9, brickRows: 7, crateRows: 3, rampAngle: 15, rampLength: 8 };
+// each obstacle type only receives the panel parameters that belong to it
+function obstacleOptions(type) {
+  const o = { strength: obs.strength };
+  if (type === '混凝土墙') { o.width = obs.wallWidth; o.height = obs.wallHeight; }
+  else if (type === '砖墙') { o.cols = obs.brickCols; o.rows = obs.brickRows; }
+  else if (type === '路灯杆' || type === '木电线杆') o.height = obs.poleHeight;
+  else if (type === '木箱堆') o.rows = obs.crateRows;
+  else if (type === '跳台') { o.rampAngle = obs.rampAngle; o.rampLength = obs.rampLength; o.rampWidth = 5; }
+  return o;
+}
 const vehicleParams = () => { const { preset, ...p } = veh; return { ...p }; };
 
 // ------------------------------------------------------------------ helpers
@@ -166,10 +176,12 @@ fVeh.add({ go: () => { game.swapPlayer(vehicleParams()); toast('已按自定义�
 fVeh.close();
 const fObs = gui.addFolder('障碍物参数');
 fObs.add(obs, 'strength', 0.1, 5, 0.05).name('强度 ×');
-fObs.add(obs, 'width', 1, 16, 0.5).name('混凝土墙宽 m');
-fObs.add(obs, 'height', 0.5, 6, 0.1).name('墙/杆高 m');
-fObs.add(obs, 'cols', 2, 16, 1).name('砖墙列数');
-fObs.add(obs, 'rows', 1, 12, 1).name('砖墙层数 / 箱堆层数');
+fObs.add(obs, 'wallWidth', 1, 16, 0.5).name('混凝土墙宽 m');
+fObs.add(obs, 'wallHeight', 0.5, 6, 0.1).name('混凝土墙高 m');
+fObs.add(obs, 'poleHeight', 2, 10, 0.5).name('路灯/电线杆高 m');
+fObs.add(obs, 'brickCols', 2, 16, 1).name('砖墙列数');
+fObs.add(obs, 'brickRows', 1, 12, 1).name('砖墙层数');
+fObs.add(obs, 'crateRows', 1, 6, 1).name('木箱堆层数');
 fObs.add(obs, 'rampAngle', 5, 35, 1).name('跳台角度°');
 fObs.add(obs, 'rampLength', 3, 20, 0.5).name('跳台长度 m');
 fObs.close();
@@ -306,7 +318,7 @@ canvas.addEventListener('pointerup', (ev) => {
   if (!hit) return;
   const place = { position: [hit.x, 0, hit.z], yaw: (state.yaw * Math.PI) / 180 };
   const t = state.tool;
-  if (t.startsWith('O:')) game.spawnObstacle(t.slice(2), place, { ...obs, rampWidth: 5 });
+  if (t.startsWith('O:')) game.spawnObstacle(t.slice(2), place, obstacleOptions(t.slice(2)));
   else if (t === 'AI车') game.spawnVehicle(vehicleParams(), place, { ai: true, speed: state.aiSpeed });
   else if (t === '停放车') game.spawnVehicle(vehicleParams(), place, { parked: true });
   else if (t === '新车驾驶') { game.spawnVehicle(vehicleParams(), place, { player: true }); setCamera('chase'); setTool('驾驶'); }

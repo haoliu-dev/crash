@@ -111,5 +111,25 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   check('bricks knocked over', moved >= 4, `moved=${moved}/${bricks.length} ms/frame=${ms.toFixed(2)}`);
   check('nothing tunneled below ground', minY > -0.05, `minY=${minY.toFixed(3)}`);
 }
+// 7. every obstacle type stands where it is placed (no sagging / collapse),
+//    including an oversized pillar
+{
+  const { Simulation, OBSTACLE_TYPES } = await import('../src/physics/Simulation.js');
+  const cases = OBSTACLE_TYPES.filter((t) => t !== '跳台').map((t) => [t, {}]);
+  cases.push(['水泥柱', { width: 3, height: 4 }]);
+  const bad = [];
+  for (const [type, o] of cases) {
+    const sim = new Simulation();
+    sim.world.sleepEnabled = false;
+    const bodies = sim.spawnObstacle(type, { position: [0, 0, 0], yaw: 0.3 }, o);
+    const W = sim.world;
+    const top = () => { let hi = -1e9; for (const b of bodies) for (let i = b.n0; i < b.n0 + b.nn; i++) hi = Math.max(hi, W.y[i]); return hi; };
+    const h0 = top();
+    await run(W, 3, () => sim._preStep(dt));
+    const h1 = top();
+    if (h0 - h1 > 0.06) bad.push(`${type}${o.width ? `(${o.width}×${o.height})` : ''} ${h0.toFixed(2)}→${h1.toFixed(2)}`);
+  }
+  check('obstacles keep their height', bad.length === 0, bad.join(', ') || `${cases.length} types`);
+}
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 (globalThis.Deno ?? globalThis.process).exit(fails ? 1 : 0);
