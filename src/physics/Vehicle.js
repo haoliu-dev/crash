@@ -20,7 +20,8 @@ export class Vehicle {
 
   updateFrame() {
     const W = this.world, r = this.body.meta.refs;
-    const P = (i) => [W.x[i], W.y[i], W.z[i]];
+    const n0 = this.body.n0;
+    const P = (i) => [W.x[n0 + i], W.y[n0 + i], W.z[n0 + i]];
     const fl = P(r.fl), fr = P(r.fr), rl = P(r.rl), rr = P(r.rr);
     const f = [0, 1, 2].map((k) => (fl[k] + fr[k] - rl[k] - rr[k]) / 2);
     const s = [0, 1, 2].map((k) => (fr[k] + rr[k] - fl[k] - rl[k]) / 2);
@@ -82,7 +83,7 @@ export class Vehicle {
       w.phys.drive = w.driven ? drive / driven : 0;
       w.phys.brake = brake * 0.25 + (!w.front && inp.handbrake ? 0.5 : 0);
       // visual spin from rolling speed of the wheel node
-      const n = w.node, W = this.world;
+      const n = w.phys.node, W = this.world;
       const vl = W.vx[n] * w.phys.dir[0] + W.vy[n] * w.phys.dir[1] + W.vz[n] * w.phys.dir[2];
       if (!(w.phys.brake > 0.2 && w.phys.contact)) w.spin += (vl * dt) / P.wheelRadius;
     }

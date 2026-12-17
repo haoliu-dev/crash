@@ -8,17 +8,35 @@
   </head>
   <body>
     <canvas id="c"></canvas>
+
+    <div id="toolbar" class="panel">
+      <label class="grp">场景
+        <select id="sceneSel"></select>
+      </label>
+      <button id="btnReset" title="重新加载当前场景">↺ 重置</button>
+      <span class="sep"></span>
+      <span class="grp-label">换车</span>
+      <span id="vehChips" class="chips"></span>
+      <span class="sep"></span>
+      <button id="btnPause" title="暂停 (P)">⏸ 暂停</button>
+      <button id="btnSlow" title="慢动作 (T)">🐢 慢动作</button>
+      <button id="btnCam" title="切换相机 (C)">🎥 追车</button>
+    </div>
+
+    <div id="palette" class="panel">
+      <div class="title" id="paletteTitle">放置 / 工具 <small>点击地面 · 点此折叠</small></div>
+      <div id="toolChips" class="chips col"></div>
+      <div class="yaw">朝向 <b id="yawVal">0°</b> <small>Q/E 旋转 · Esc 取消</small></div>
+    </div>
+
     <div id="hud">
+      <div id="focusTip" class="focus game">🎮 驾驶控制中</div>
       <div class="speed"><span id="spd">0</span><small> km/h</small></div>
       <div class="dmg">损坏 <div class="bar"><div id="dmgbar"></div></div></div>
       <div id="stats" class="stats"></div>
     </div>
-    <div id="help">
-      <b>驾驶</b> W/S 油门·刹车/倒车　A/D 转向　空格 手刹　R 重置车辆<br />
-      <b>视角</b> C 切换追车/自由视角（自由视角下拖拽旋转、滚轮缩放）<br />
-      <b>工具</b> 在右侧选择工具后点击地面放置；Q/E 旋转朝向；Shift+点击 删除物体<br />
-      <b>时间</b> P 暂停　T 慢动作　H 隐藏帮助
-    </div>
+
+    <div id="keys">W/S 油门·刹车/倒车 · A/D 转向 · 空格 手刹 · R 扶正车辆 · C 相机 · T 慢动作 · P 暂停 · Shift+点击 删除</div>
     <div id="toast"></div>
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -1,13 +1,41 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
 #c { display: block; width: 100vw; height: 100vh; }
-#hud { position: fixed; left: 16px; bottom: 16px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: none; }
+
+.panel { position: fixed; background: rgba(20, 24, 30, .72); color: #eee; border-radius: 10px; backdrop-filter: blur(6px); font-size: 13px; user-select: none; }
+.panel button, .chip { background: rgba(255,255,255,.08); color: #eee; border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 5px 9px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.panel button:hover, .chip:hover { background: rgba(255,255,255,.18); }
+.chip.active, .panel button.active { background: #f0b429; color: #1b1b1b; border-color: #f0b429; font-weight: 600; }
+.chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.chips.col { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.chips.col .chip { text-align: left; }
+
+#toolbar { top: 10px; left: 232px; right: 10px; margin: 0 auto; width: fit-content; max-width: calc(100vw - 252px); padding: 6px 8px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; box-sizing: border-box; }
+#toolbar select { background: #2a2f37; color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 4px 6px; font-size: 13px; margin-left: 4px; }
+#toolbar .sep { width: 1px; height: 22px; background: rgba(255,255,255,.2); margin: 0 4px; }
+#toolbar .grp-label { opacity: .75; }
+
+#palette { left: 10px; top: 10px; padding: 8px; width: 196px; max-height: calc(100vh - 200px); overflow-y: auto; box-sizing: border-box; }
+#palette.collapsed #toolChips, #palette.collapsed .yaw { display: none; }
+#palette .title { cursor: pointer; }
+.chips.col .chip { font-size: 12px; padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; }
+#palette .title { font-weight: 600; margin-bottom: 8px; }
+#palette .title small, #palette .yaw small { opacity: .6; font-weight: 400; }
+#palette .yaw { margin-top: 8px; }
+
+#hud { position: fixed; left: 14px; bottom: 14px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: none; }
 #hud .speed { font-size: 44px; font-weight: 700; line-height: 1; }
 #hud .speed small { font-size: 16px; font-weight: 400; }
 #hud .dmg { margin-top: 6px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
 #hud .bar { width: 160px; height: 8px; background: rgba(255,255,255,.25); border-radius: 4px; overflow: hidden; }
 #dmgbar { height: 100%; width: 0; background: linear-gradient(90deg, #f1c40f, #e74c3c); }
 #hud .stats { margin-top: 8px; font-size: 12px; opacity: .85; font-family: ui-monospace, Menlo, monospace; }
-#help { position: fixed; left: 16px; top: 16px; color: #fff; font-size: 13px; line-height: 1.7; background: rgba(0,0,0,.45); padding: 10px 14px; border-radius: 8px; pointer-events: none; }
-#toast { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.6); padding: 6px 14px; border-radius: 16px; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.focus { display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 12px; margin-bottom: 8px; text-shadow: none; }
+.focus.game { background: rgba(46, 160, 67, .85); }
+.focus.ui { background: rgba(214, 120, 20, .95); }
+
+#keys { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); color: #fff; font-size: 12px; background: rgba(0,0,0,.4); padding: 4px 12px; border-radius: 12px; pointer-events: none; white-space: nowrap; }
+#toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.65); padding: 6px 14px; border-radius: 16px; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #toast.show { opacity: 1; }
-.lil-gui.root { --width: 300px; max-height: 100vh; }
+.lil-root { --width: 290px; }
+.lil-gui.autoPlace { top: auto !important; bottom: 10px; right: 10px !important; max-height: calc(100vh - 80px); }
+@media (max-width: 1100px) { #keys { display: none; } }

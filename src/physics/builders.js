@@ -146,15 +146,15 @@ export function buildVehicle(world, params, place) {
     extraNodes: 4,
   });
 
-  const ref = (i, j, k) => body.n0 + vb.getNodeIndex(i, j, k);
+  // body-relative node indices (absolute ones change when other bodies are removed)
+  const ref = (i, j, k) => vb.getNodeIndex(i, j, k);
   const iRf = Math.round(nx * 0.62), iRr = Math.round(nx * 0.38);
   body.meta.refs = {
     fl: ref(iRf, 1, 0), fr: ref(iRf, 1, nz), rl: ref(iRr, 1, 0), rr: ref(iRr, 1, nz),
   };
   body.meta.wheels = wheelDefs.map((wd) => ({
     ...wd,
-    node: body.n0 + wd.idx,
-    phys: world.addWheel(body.n0 + wd.idx, { grip: P.grip }),
+    phys: world.addWheel(body.n0 + wd.idx, { grip: P.grip }), // phys.node is kept up to date by World
     spin: 0,
     steer: 0,
   }));
@@ -329,29 +329,137 @@ export function buildBuilding(world, place, o = {}) {
 }
 
 export function buildDummy(world, place, o = {}) {
-  const s = 0.15;
+  // 1.8 m / 75 kg crash-test dummy; soft voxels act as joints (knee, hip,
+  // shoulder, elbow, neck) that bend and stay bent on impact
+  const s = 0.2, sx = 0.16, sy = 0.18;
   const mD = scaled(MATERIALS.dummy, o.strength ?? 1);
   const mJ = scaled(MATERIALS.dummyJoint, o.strength ?? 1);
   const Y = '#f2c230', K = '#2b2b2b', O = '#e8e2d0';
   const v = [];
   const add = (i, j, k, joint, color) => v.push({ i, j, k, mat: joint ? mJ : mD, color: color || (joint ? K : Y) });
-  // legs (i=0 and i=2) with feet pointing -z
   for (const li of [0, 2]) {
-    add(li, 0, -1, false, K);
-    for (let j = 0; j <= 4; j++) for (let k = 0; k <= 1; k++) add(li, j, k, j === 2 || j === 4, j === 0 ? K : undefined);
+    add(li, 0, -1, false, K); // toes
+    for (let j = 0; j <= 3; j++) for (let k = 0; k <= 1; k++) add(li, j, k, j === 1 || j === 3, j === 0 ? K : undefined);
   }
-  for (let i = 0; i <= 2; i++) for (let k = 0; k <= 1; k++) add(i, 5, k, false, O); // pelvis
-  for (let i = 0; i <= 2; i++) for (let j = 6; j <= 8; j++) for (let k = 0; k <= 1; k++) add(i, j, k, j === 6 && i === 1 && false);
-  add(-1, 8, 0, true); add(3, 8, 0, true); // shoulders
-  for (const ai of [-2, 4]) for (let j = 4; j <= 8; j++) add(ai, j, 0, j === 6, j === 4 ? K : undefined);
-  add(1, 9, 0, true); add(1, 9, 1, true); // neck
-  for (let i = 0; i <= 2; i++) for (let j = 10; j <= 11; j++) for (let k = 0; k <= 1; k++) add(i, j, k, false, j === 11 && k === 0 && i === 1 ? K : O);
+  for (let i = 0; i <= 2; i++) for (let k = 0; k <= 1; k++) add(i, 4, k, false, O); // pelvis
+  for (let i = 0; i <= 2; i++) for (let j = 5; j <= 6; j++) for (let k = 0; k <= 1; k++) add(i, j, k, false);
+  add(-1, 6, 0, true); add(3, 6, 0, true); // shoulders
+  for (const ai of [-2, 4]) for (let j = 3; j <= 6; j++) add(ai, j, 0, j === 4, j === 3 ? K : undefined);
+  add(1, 7, 0, true); add(1, 7, 1, true); // neck
+  for (let j = 8; j <= 9; j++) for (let k = 0; k <= 1; k++) add(1, j, k, false, j === 9 && k === 0 ? K : O); // head
   const vb = buildVoxelBody({
-    size: [s, s, s],
+    size: [sx, sy, s],
     voxels: v,
-    offset: [-1.5 * s, 0, -s],
+    offset: [-1.5 * sx, 0, -s],
     position: place.position, yaw: place.yaw,
     mass: o.mass ?? 75,
+    // pull arms in: shoulder voxels become thin links, arms hang beside the torso
+    shape: (p, [i]) => { if (i <= -1) p[0] += 0.07; else if (i >= 4) p[0] -= 0.07; },
   });
-  return finalize(world, vb, { friction: 0.8, depth: s * 0.5, kind: 'dummy', velocity: place.velocity });
+  return finalize(world, vb, { friction: 0.8, depth: sx * 0.5, kind: 'dummy', velocity: place.velocity });
+}
+
+// ------------------------------------------------------- more obstacles
+export function buildCone(world, place, o = {}) {
+  const s = 0.13;
+  const mat = scaled(MATERIALS.plastic, o.strength ?? 1);
+  const v = [];
+  for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) v.push({ i, j: 0, k, mat, color: '#222' }); // base
+  for (let j = 1; j <= 4; j++) v.push({ i: 1, j, k: 1, mat, color: j % 2 ? '#ff6a13' : '#f4f4f4' });
+  const vb = buildVoxelBody({
+    size: [s, 0.13, s], voxels: v, offset: [-1.5 * s, 0, -1.5 * s],
+    position: place.position, yaw: place.yaw, mass: 4,
+    shape: (p, [i, j, k]) => { if (j === 1) { p[0] = (p[0]) * 1.4; p[2] = p[2] * 1.4; } },
+  });
+  return finalize(world, vb, { friction: 0.9, depth: 0.06, kind: 'cone', velocity: place.velocity });
+}
+
+export function buildBarrel(world, place, o = {}) {
+  // 200 l drum ≈ Ø0.58 × 0.88 m; 3×3 voxels with chamfered corners
+  const s = 0.2, h = 0.22;
+  const mat = scaled(MATERIALS.steelSheet, o.strength ?? 1);
+  const colors = ['#1f5fa8', '#c0392b', '#2e8b57', '#d4a017'];
+  const col = colors[Math.floor(Math.abs(place.position[0] * 7 + place.position[2] * 3)) % colors.length];
+  const v = [];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 3; k++) v.push({ i, j, k, mat, color: j === 1 || j === 3 ? '#ddd' : col });
+  const vb = buildVoxelBody({
+    size: [s, h, s], voxels: v, offset: [-0.3, 0, -0.3],
+    position: place.position, yaw: place.yaw, mass: o.mass ?? 60,
+    shape: (p, [i, , k]) => { if ((i === 0 || i === 3) && (k === 0 || k === 3)) { p[0] *= 0.72; p[2] *= 0.72; } },
+    faceColor: (vx, di) => (di === 2 ? '#555' : vx.color),
+  });
+  return finalize(world, vb, { friction: 0.5, depth: 0.1, kind: 'barrel', velocity: place.velocity });
+}
+
+export function buildTree(world, place, o = {}) {
+  const tr = scaled(MATERIALS.trunk, o.strength ?? 1);
+  const lv = MATERIALS.leaves;
+  const v = [];
+  for (let j = 0; j < 7; j++) v.push({ i: 1, j, k: 1, mat: tr, color: '#6b4a2b' });
+  const greens = ['#2f7d32', '#3a8f3d', '#276b2a'];
+  for (let i = 0; i < 3; i++) for (let j = 7; j < 10; j++) for (let k = 0; k < 3; k++) {
+    if (j === 9 && (i !== 1 && k !== 1)) continue;
+    v.push({ i, j, k, mat: i === 1 && k === 1 ? tr : lv, color: greens[(i + j + k) % 3] });
+  }
+  const vb = buildVoxelBody({
+    size: [0.7, 0.55, 0.7], voxels: v, offset: [-1.05, 0, -1.05],
+    position: place.position, yaw: place.yaw, mass: 400,
+    pin: pinBase,
+    shape: (p, [i, j, k]) => { if (j <= 7 && !(j === 7 && (i === 0 || i === 3 || k === 0 || k === 3))) { p[0] = Math.sign(p[0]) * Math.min(Math.abs(p[0]), 0.16); p[2] = Math.sign(p[2]) * Math.min(Math.abs(p[2]), 0.16); } },
+  });
+  return finalize(world, vb, { friction: 0.8, depth: 0.12, kind: 'tree' });
+}
+
+export function buildGuardrail(world, place, o = {}) {
+  const L = o.length ?? 8;
+  const n = Math.max(2, Math.round(L / 0.5));
+  const mat = scaled(MATERIALS.guardrail, o.strength ?? 1);
+  const v = [];
+  for (let i = 0; i < n; i++) v.push({ i, j: 2, k: 0, mat, color: '#c9ccd1' }); // rail
+  for (let i = 0; i < n; i += 4) for (let j = 0; j < 2; j++) v.push({ i, j, k: 0, mat, color: '#7f8389' }); // posts
+  const vb = buildVoxelBody({
+    size: [L / n, 0.3, 0.12], voxels: v, offset: [-L / 2, 0, -0.06],
+    position: place.position, yaw: place.yaw, mass: L * 15,
+    pin: pinBase,
+  });
+  return finalize(world, vb, { friction: 0.4, depth: 0.05, kind: 'guardrail' });
+}
+
+export function buildFence(world, place, o = {}) {
+  const L = o.length ?? 6;
+  const n = Math.max(2, Math.round(L / 0.3));
+  const mat = scaled(MATERIALS.wood, (o.strength ?? 1) * 0.7);
+  const v = [];
+  for (let i = 0; i < n; i++) {
+    const post = i % 2 === 0;
+    for (let j = 0; j < 4; j++) if (post || j === 1 || j === 3) v.push({ i, j, k: 0, mat, color: post ? '#e8dcc0' : '#d6c7a3' });
+  }
+  const vb = buildVoxelBody({
+    size: [L / n, 0.3, 0.06], voxels: v, offset: [-L / 2, 0, -0.03],
+    position: place.position, yaw: place.yaw, mass: L * 8,
+    pin: pinBase,
+  });
+  return finalize(world, vb, { friction: 0.7, depth: 0.03, kind: 'fence' });
+}
+
+export function buildContainer(world, place, o = {}) {
+  // 20 ft container, hollow steel shell
+  const nx = 10, ny = 4, nz = 4;
+  const mat = scaled(MATERIALS.steelSheet, (o.strength ?? 1) * 2);
+  const palette = ['#b03a2e', '#1f618d', '#239b56', '#ca6f1e', '#7d3c98'];
+  const col = palette[Math.floor(Math.abs(place.position[0] * 3 + place.position[2] * 5)) % palette.length];
+  const vb = buildVoxelBody({
+    size: [0.6, 0.65, 0.6],
+    voxels: boxVoxels(nx, ny, nz, mat, col, (i, j, k) => i === 0 || i === nx - 1 || j === 0 || j === ny - 1 || k === 0 || k === nz - 1),
+    offset: [-3, 0, -1.2],
+    position: place.position, yaw: place.yaw, mass: o.mass ?? 3800,
+    faceColor: (v, di) => (di === 2 ? '#999' : (v.i % 2 ? col : shade(col))),
+  });
+  return finalize(world, vb, { friction: 0.6, depth: 0.25, kind: 'container', velocity: place.velocity });
+}
+
+function shade(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (c) => Math.max(0, Math.floor(c * 0.85)).toString(16).padStart(2, '0');
+  return '#' + f(n >> 16) + f((n >> 8) & 255) + f(n & 255);
 }

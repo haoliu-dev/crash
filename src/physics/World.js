@@ -18,7 +18,7 @@
 // Everything is stored in flat typed arrays – no allocations in the hot loop.
 
 const GRAVITY = -9.81;
-const MAX_SPEED = 120; // m/s safety clamp
+const MAX_SPEED = 90; // m/s safety clamp
 const SLEEP_SPEED = 0.08; // m/s: a body slower than this for SLEEP_TIME falls asleep
 const SLEEP_TIME = 0.8;
 const WAKE_SPEED = 0.15; // a body must move faster than this to wake a sleeper
@@ -52,7 +52,7 @@ export class World {
     this.wheels = []; // tire contact data, see addWheel
     this.boxes = []; // static oriented boxes (ramps, platforms)
 
-    this.substeps = 20;
+    this.substeps = 16;
     this.gravity = GRAVITY;
     this.groundFriction = 0.9;
     this.airDensity = 1.2;
@@ -65,7 +65,8 @@ export class World {
     this.cellStart = null;
     this.cellEntries = new Int32Array(1024);
     this.cellSize = 0.4;
-    this.broadEvery = 5; // substeps between broad-phase rebuilds
+    this.sweepBudget = 0.12; // m a node may travel between broad-phase rebuilds
+    this.maxRebuilds = 8; // per frame
     this.triStamp = new Int32Array(4096);
 
     // sleeping, indexed by body id
@@ -88,6 +89,7 @@ export class World {
     this.mu = this.mu ? grow(this.mu, cap) : new Float32Array(cap);
     this.nBody = this.nBody ? grow(this.nBody, cap) : new Int32Array(cap);
     this.act = this.act ? grow(this.act, cap) : new Uint8Array(cap);
+    this.nBeamCount = this.nBeamCount ? grow(this.nBeamCount, cap) : new Int32Array(cap);
     this.nWheel = this.nWheel ? grow(this.nWheel, cap) : new Int32Array(cap).fill(-1);
     if (this.nodeCap) this.nWheel.fill(-1, this.nodeCap);
     this.nodeCap = cap;
@@ -154,6 +156,7 @@ export class World {
       this.mu[k] = def.friction ?? 0.7;
       this.nBody[k] = id;
       this.nWheel[k] = -1;
+      this.nBeamCount[k] = 0;
     }
     for (let j = 0; j < nb; j++) {
       const bm = def.beams[j];
@@ -168,6 +171,7 @@ export class World {
       this.breakS[k] = bm.mat.breakS;
       this.damp[k] = bm.mat.damp ?? 0.02;
       this.alive[k] = 1;
+      this.nBeamCount[a]++; this.nBeamCount[b]++;
     }
     for (let j = 0; j < nt; j++) {
       const t = def.tris[j];
@@ -257,6 +261,29 @@ export class World {
 
   isSleeping(body) { return this.bSleep[body.id] === 1; }
 
+  putToSleep(body) {
+    this.bSleep[body.id] = 1;
+    this.bMotion[body.id] = 0;
+    for (let i = body.n0; i < body.n0 + body.nn; i++) this.vx[i] = this.vy[i] = this.vz[i] = 0;
+  }
+
+  bodyBounds(body) {
+    const out = new Float64Array(6);
+    this._bodyAABB(body, out, 0);
+    return out;
+  }
+
+  /** Wake every body whose bounds overlap `bb` (expanded by pad). */
+  wakeInBounds(bb, pad) {
+    const tmp = new Float64Array(6);
+    for (const b of this.bodies) {
+      if (!this.bSleep[b.id]) continue;
+      this._bodyAABB(b, tmp, 0);
+      if (tmp[0] > bb[3] + pad || tmp[3] < bb[0] - pad || tmp[1] > bb[4] + pad || tmp[4] < bb[1] - pad || tmp[2] > bb[5] + pad || tmp[5] < bb[2] - pad) continue;
+      this.wake(b);
+    }
+  }
+
   removeBox(rec) {
     const i = this.boxes.indexOf(rec);
     if (i >= 0) this.boxes.splice(i, 1);
@@ -270,7 +297,7 @@ export class World {
     const nEnd = n0 + nn, bEnd = b0 + nb, tEnd = t0 + nt;
     const shiftNodes = (arr) => arr.copyWithin(n0, nEnd, this.nNodes);
     for (const k of NODE_F64) shiftNodes(this[k]);
-    shiftNodes(this.r); shiftNodes(this.mu); shiftNodes(this.nBody); shiftNodes(this.nWheel);
+    shiftNodes(this.r); shiftNodes(this.mu); shiftNodes(this.nBody); shiftNodes(this.nWheel); shiftNodes(this.nBeamCount);
     const shiftBeams = (arr) => arr.copyWithin(b0, bEnd, this.nBeams);
     for (const k of BEAM_F64) shiftBeams(this[k]);
     shiftBeams(this.ba); shiftBeams(this.bb); shiftBeams(this.yieldS); shiftBeams(this.breakS);
@@ -320,8 +347,10 @@ export class World {
     const dt = frameDt / n;
     // broad phase every few substeps keeps swept margins (and pair counts) small
     // rebuild so that the fastest node sweeps at most ~0.12 m between rebuilds
+    // (each node's search radius uses its own speed, so this is purely a cost
+    // trade-off: use a typical body speed and at most 5 rebuilds per frame)
     const vmax = Math.max(this.maxSpeed || 0, 1);
-    const chunk = Math.max(2, Math.min(n, Math.round(0.12 / (1.5 * vmax * dt))));
+    const chunk = Math.max(Math.ceil(n / this.maxRebuilds), Math.min(n, Math.round(this.sweepBudget / (1.5 * vmax * dt))));
     for (let s = 0; s < n; s++) {
       if (s % chunk === 0) {
         this._broadPhase(dt * Math.min(chunk, n - s));
@@ -383,6 +412,11 @@ export class World {
       }
     }
     this.maxSpeed = maxSpeed;
+    // 75th percentile of awake bodies' peak node speed
+    const sp = [];
+    for (const b of this.bodies) if (!this.bSleep[b.id]) sp.push(this.bMotion[b.id]);
+    sp.sort((a, b) => a - b);
+    this.typicalSpeed = sp.length ? sp[Math.floor(sp.length * 0.75)] : 0;
   }
 
   _bodyAABB(b, out, o) {
@@ -448,14 +482,16 @@ export class World {
     const invH = 1 / this.cellSize;
     let T = 0;
     for (const b of relevant) T += b.nt;
-    const size = Math.max(1024, (T * 4) | 0);
+    let size = 1024;
+    while (size < T * 4) size <<= 1; // power of two -> mask instead of modulo
+    const mask = size - 1;
     if (this.hashSize !== size) {
       this.hashSize = size;
       this.cellStart = new Int32Array(size + 1);
     }
     const cellStart = this.cellStart;
     cellStart.fill(0);
-    const hash = (ix, iy, iz) => (Math.abs((ix * 92837111) ^ (iy * 689287499) ^ (iz * 283923481)) % size);
+    const hash = (ix, iy, iz) => (Math.imul(ix, 92837111) ^ Math.imul(iy, 689287499) ^ Math.imul(iz, 283923481)) & mask;
     const { ta, tb, tc, tAlive } = this;
     if (!this.triBox || this.triBox.length < this.triCap * 7) this.triBox = new Float32Array(this.triCap * 7);
     const TB = this.triBox; // per tri: minx,miny,minz,maxx,maxy,maxz,sweep
@@ -495,9 +531,10 @@ export class World {
       }
     }
     const entries = this.cellEntries;
+    this.stats.bpTris = T; this.stats.bpEntries = total; this.stats.bpRelevant = relevant.length;
 
     // query nodes of relevant bodies
-    const { tBody, w, bIdle, bMotion } = this;
+    const { tBody, w, bIdle, bMotion, tDepth } = this;
     if (this.triStamp.length < this.nTris) this.triStamp = new Int32Array(this.triCap);
     const stamp = this.triStamp;
     stamp.fill(-1, 0, this.nTris);
@@ -530,7 +567,18 @@ export class World {
             if (xi < TB[o] - rp || xi > TB[o + 3] + rp) continue;
             if (yi < TB[o + 1] - rp || yi > TB[o + 4] + rp) continue;
             if (zi < TB[o + 2] - rp || zi > TB[o + 5] + rp) continue;
-            if (w[i] === 0 && w[ta[t]] === 0 && w[tb[t]] === 0 && w[tc[t]] === 0) continue;
+            const a = ta[t], b = tb[t], c = tc[t];
+            if (w[i] === 0 && w[a] === 0 && w[b] === 0 && w[c] === 0) continue;
+            // plane test: the node must be able to reach the triangle's plane
+            // within this chunk (front side) or be at most `depth` behind it
+            const e1x = x[b] - x[a], e1y = y[b] - y[a], e1z = z[b] - z[a];
+            const e2x = x[c] - x[a], e2y = y[c] - y[a], e2z = z[c] - z[a];
+            let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+            const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl > 1e-12) {
+              const sd = ((xi - x[a]) * nx + (yi - y[a]) * ny + (zi - z[a]) * nz) / nl;
+              if (sd > rp || sd < -(tDepth[t] + rp)) continue;
+            }
             // a moving body wakes the sleeper it is about to touch
             if (si && bMotion[bt] > WAKE_SPEED) { bSleep[bi] = 0; bIdle[bi] = 0; }
             else if (st && bMotion[bi] > WAKE_SPEED) { bSleep[bt] = 0; bIdle[bt] = 0; }
@@ -610,34 +658,44 @@ export class World {
       if (len < 1e-9) continue;
       const il = 1 / len;
       dx *= il; dy *= il; dz *= il;
-      const C = len - rest[k];
       const at = comp[k] * invDt2;
-      const dl = -C / (ws + at); // XPBD Δλ (λ reset each substep)
+      const L0 = rest0[k];
+      let C = len - rest[k];
+      let dl = -C / (ws + at); // XPBD Δλ (λ reset each substep)
+      // Plasticity first: elastic strain = F/E = Δλ·α̃/L0 (+ = tension).
+      // Beyond the yield strain the rest length flows so the beam force is
+      // capped at the yield force; a beam that fractures applies no snap-back.
+      const strain = -dl * at / L0;
+      const ys = yieldS[k];
+      if (strain > ys || strain < -ys) {
+        if (strain > breakS[k]) { alive[k] = 0; this._onBreak(k); continue; }
+        let r = rest[k] + (strain > 0 ? strain - ys : strain + ys) * L0;
+        if (r - L0 > breakS[k] * L0) { alive[k] = 0; this._onBreak(k); continue; }
+        if (r < 0.15 * L0) r = 0.15 * L0;
+        rest[k] = r;
+        C = len - r;
+        dl = -C / (ws + at);
+      }
       // relative velocity along beam -> damping
       const rv = ((x[a] - px[a]) - (x[b] - px[b])) * dx + ((y[a] - py[a]) - (y[b] - py[b])) * dy + ((z[a] - pz[a]) - (z[b] - pz[b])) * dz;
       const s = dl - damp[k] * rv / ws;
       x[a] += wa * s * dx; y[a] += wa * s * dy; z[a] += wa * s * dz;
       x[b] -= wb * s * dx; y[b] -= wb * s * dy; z[b] -= wb * s * dz;
-
-      // plasticity: elastic strain = F / E = Δλ·α̃ / L0  (+ = tension)
-      const L0 = rest0[k];
-      const strain = -dl * at / L0;
-      const ys = yieldS[k];
-      if (strain > ys) {
-        rest[k] += (strain - ys) * L0;
-        if (rest[k] - L0 > breakS[k] * L0 || strain > breakS[k]) {
-          alive[k] = 0;
-          this._onBreak(k);
-        }
-      } else if (strain < -ys) {
-        rest[k] += (strain + ys) * L0;
-        if (rest[k] < 0.15 * L0) rest[k] = 0.15 * L0;
-      }
     }
   }
 
   _onBreak(k) {
     this.stats.broken++;
+    // a node left with no beams is invisible debris: retire it
+    for (const n of [this.ba[k], this.bb[k]]) {
+      if (--this.nBeamCount[n] <= 0 && this.nWheel[n] < 0) {
+        this.w[n] = 0;
+        this.vx[n] = this.vy[n] = this.vz[n] = 0;
+        this.x[n] = this.px[n] = this.x[n];
+        this.y[n] = this.py[n] = -1000;
+        this.z[n] = this.pz[n] = this.z[n];
+      }
+    }
     if (this.onBeamBreak) {
       const bodyId = this.nBody[this.ba[k]];
       const body = this.bodyById.get(bodyId);
