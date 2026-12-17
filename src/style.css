@@ -1,0 +1,13 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+#c { display: block; width: 100vw; height: 100vh; }
+#hud { position: fixed; left: 16px; bottom: 16px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: none; }
+#hud .speed { font-size: 44px; font-weight: 700; line-height: 1; }
+#hud .speed small { font-size: 16px; font-weight: 400; }
+#hud .dmg { margin-top: 6px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+#hud .bar { width: 160px; height: 8px; background: rgba(255,255,255,.25); border-radius: 4px; overflow: hidden; }
+#dmgbar { height: 100%; width: 0; background: linear-gradient(90deg, #f1c40f, #e74c3c); }
+#hud .stats { margin-top: 8px; font-size: 12px; opacity: .85; font-family: ui-monospace, Menlo, monospace; }
+#help { position: fixed; left: 16px; top: 16px; color: #fff; font-size: 13px; line-height: 1.7; background: rgba(0,0,0,.45); padding: 10px 14px; border-radius: 8px; pointer-events: none; }
+#toast { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.6); padding: 6px 14px; border-radius: 16px; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+#toast.show { opacity: 1; }
+.lil-gui.root { --width: 300px; max-height: 100vh; }

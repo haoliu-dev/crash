@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>软体碰撞沙盒</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="hud">
+      <div class="speed"><span id="spd">0</span><small> km/h</small></div>
+      <div class="dmg">损坏 <div class="bar"><div id="dmgbar"></div></div></div>
+      <div id="stats" class="stats"></div>
+    </div>
+    <div id="help">
+      <b>驾驶</b> W/S 油门·刹车/倒车　A/D 转向　空格 手刹　R 重置车辆<br />
+      <b>视角</b> C 切换追车/自由视角（自由视角下拖拽旋转、滚轮缩放）<br />
+      <b>工具</b> 在右侧选择工具后点击地面放置；Q/E 旋转朝向；Shift+点击 删除物体<br />
+      <b>时间</b> P 暂停　T 慢动作　H 隐藏帮助
+    </div>
+    <div id="toast"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
