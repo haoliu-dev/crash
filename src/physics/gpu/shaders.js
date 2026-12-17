@@ -13,6 +13,7 @@
 
 export const MAX_BOXES = 64;
 export const BODY_WG = 128;
+export const SHARED_NODES = 1000; // bodies up to this size solve beams in workgroup memory (32 KB)
 export const WG = 64;
 export const K = 16; // candidate triangles kept per contact query
 
@@ -25,7 +26,7 @@ struct Params {
   dt: f32, invDt: f32, invDt2: f32, gravity: f32,
   depen: f32, groundMu: f32, maxSpeed: f32, fix: f32,
   nQueries: u32, nNodes: u32, nBoxes: u32, nBodies: u32,
-  nTris: u32, K: u32, sweepT: f32, pad: f32,
+  nTris: u32, K: u32, sweepT: f32, bigOff: u32,
   boxes: array<Box, ${MAX_BOXES}>,
 };
 @group(0) @binding(0) var<uniform> P: Params;
@@ -126,14 +127,13 @@ fn friction(x: vec3f, pv: vec3f, n: vec3f, pen: f32, muS: f32, wi: i32) -> vec3f
 
 fn sgn(v: f32) -> f32 { return select(-1.0, 1.0, v >= 0.0); }
 
-fn staticContacts(i: u32) {
-  let nd = nodes[i];
+struct XP { x: vec3f, pv: vec3f };
+
+// ground plane, static boxes and tyre friction for one node
+fn contactNode(nd: Node, xIn: vec3f, pvIn: vec3f) -> XP {
   let wi = nd.info.y;
-  if (wi >= 0) { wheels[u32(wi)].s.x = 0.0; wheels[u32(wi)].n.w = 0.0; }
-  let w = nd.pos.w;
-  if (w == 0.0) { return; }
-  var x = nd.pos.xyz;
-  var pv = nd.prev.xyz;
+  var x = xIn;
+  var pv = pvIn;
   let r = nd.prev.w;
   let mu = nd.vel.w;
   // ground plane y = 0 (origins have y = 0)
@@ -176,28 +176,112 @@ fn staticContacts(i: u32) {
       x = friction(x, pv, n, pn, min(bx.c.w, mu * 1.2), wi);
     }
   }
-  nodes[i].pos = vec4f(x, w);
-  nodes[i].prev = vec4f(pv, r);
+  return XP(x, pv);
+}
+
+fn resetWheel(wi: i32) {
+  if (wi >= 0) { wheels[u32(wi)].s.x = 0.0; wheels[u32(wi)].n.w = 0.0; }
+}
+
+fn staticContacts(i: u32) {
+  let nd = nodes[i];
+  resetWheel(nd.info.y);
+  if (nd.pos.w == 0.0) { return; }
+  let res = contactNode(nd, nd.pos.xyz, nd.prev.xyz);
+  nodes[i].pos = vec4f(res.x, nd.pos.w);
+  nodes[i].prev = vec4f(res.pv, nd.prev.w);
+}
+
+// integrate one node (gravity + tyre drive); returns the new node record
+fn integrate(ndIn: Node) -> Node {
+  var nd = ndIn;
+  let w = nd.pos.w;
+  nd.prev = vec4f(nd.pos.xyz, nd.prev.w);
+  if (w > 0.0) {
+    var f = vec3f(0.0);
+    if (nd.info.y >= 0) { f = tireDrive(u32(nd.info.y), w); }
+    let v = nd.vel.xyz + (vec3f(0.0, P.gravity, 0.0) + f * w) * P.dt;
+    nd.vel = vec4f(v, nd.vel.w);
+    nd.pos = vec4f(nd.pos.xyz + v * P.dt, w);
+  }
+  return nd;
+}
+
+// ---- shared-memory path: the body's positions live in workgroup memory
+var<workgroup> sp: array<vec4f, ${SHARED_NODES}>; // pos, inverse mass
+var<workgroup> spr: array<vec4f, ${SHARED_NODES}>; // prev pos
+
+fn solveBeamS(k: u32, n0: u32) {
+  let st = bstate[k];
+  if (st.y == 0.0) { return; }
+  let bm = beams[k];
+  let a = bm.a - n0;
+  let b = bm.b - n0;
+  let pa = sp[a];
+  let pb = sp[b];
+  let ws = pa.w + pb.w;
+  if (ws == 0.0) { return; }
+  var d = pa.xyz - pb.xyz;
+  let len = length(d);
+  if (len < 1e-9) { return; }
+  d = d / len;
+  let at = bm.comp * P.invDt2;
+  let L0 = bm.rest0;
+  var rest = st.x;
+  var dl = -(len - rest) / (ws + at);
+  let strain = -dl * at / L0;
+  let ys = bm.yieldS;
+  if (strain > ys || strain < -ys) {
+    if (strain > bm.breakS) { bstate[k] = vec2f(rest, 0.0); return; }
+    var r = rest + select(strain + ys, strain - ys, strain > 0.0) * L0;
+    if (r - L0 > bm.breakS * L0) { bstate[k] = vec2f(rest, 0.0); return; }
+    r = max(r, 0.15 * L0);
+    rest = r;
+    dl = -(len - r) / (ws + at);
+    bstate[k] = vec2f(rest, 1.0);
+  }
+  let rv = dot((pa.xyz - spr[a].xyz) - (pb.xyz - spr[b].xyz), d);
+  let s = dl - bm.damp * rv / ws;
+  sp[a] = vec4f(pa.xyz + pa.w * s * d, pa.w);
+  sp[b] = vec4f(pb.xyz - pb.w * s * d, pb.w);
+}
+
+@compute @workgroup_size(${BODY_WG})
+fn shared_main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  if (lid == 0u) { wb = bodyList[wid.x]; }
+  let rec = workgroupUniformLoad(&wb);
+  let n0 = rec.x;
+  for (var l = lid; l < rec.y; l += WGS) {
+    let nd = integrate(nodes[n0 + l]);
+    nodes[n0 + l].vel = nd.vel;
+    sp[l] = nd.pos;
+    spr[l] = nd.prev;
+  }
+  workgroupBarrier();
+  for (var c = 0u; c < rec.w; c++) {
+    let s = topo[rec.z + c];
+    let e = topo[rec.z + c + 1u];
+    for (var q = s + lid; q < e; q += WGS) { solveBeamS(topo[q], n0); }
+    workgroupBarrier();
+  }
+  for (var l = lid; l < rec.y; l += WGS) {
+    let i = n0 + l;
+    let nd = nodes[i];
+    resetWheel(nd.info.y);
+    var x = sp[l].xyz;
+    var pv = spr[l].xyz;
+    if (sp[l].w > 0.0) { let res = contactNode(nd, x, pv); x = res.x; pv = res.pv; }
+    nodes[i].pos = vec4f(x, sp[l].w);
+    nodes[i].prev = vec4f(pv, nd.prev.w);
+  }
 }
 
 @compute @workgroup_size(${BODY_WG})
 fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
-  if (lid == 0u) { wb = bodyList[wid.x]; }
+  if (lid == 0u) { wb = bodyList[P.bigOff + wid.x]; }
   let rec = workgroupUniformLoad(&wb);
   let n1 = rec.x + rec.y;
-  for (var i = rec.x + lid; i < n1; i += WGS) {
-    var nd = nodes[i];
-    let w = nd.pos.w;
-    nd.prev = vec4f(nd.pos.xyz, nd.prev.w);
-    if (w > 0.0) {
-      var f = vec3f(0.0);
-      if (nd.info.y >= 0) { f = tireDrive(u32(nd.info.y), w); }
-      let v = nd.vel.xyz + (vec3f(0.0, P.gravity, 0.0) + f * w) * P.dt;
-      nd.vel = vec4f(v, nd.vel.w);
-      nd.pos = vec4f(nd.pos.xyz + v * P.dt, w);
-    }
-    nodes[i] = nd;
-  }
+  for (var i = rec.x + lid; i < n1; i += WGS) { nodes[i] = integrate(nodes[i]); }
   storageBarrier();
   for (var c = 0u; c < rec.w; c++) {
     let s = topo[rec.z + c];
@@ -424,32 +508,35 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   cand[base] = n;
 }
 `;
+// one workgroup per awake body (sleepers never receive contact corrections)
 const finish = common + /* wgsl */ `
 @group(0) @binding(1) var<storage, read_write> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read_write> acc: array<atomic<i32>>;
+@group(0) @binding(3) var<storage, read> bodyList: array<vec4u>;
 
 @compute @workgroup_size(${WG})
-fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let i = gid.x;
-  if (i >= P.nNodes) { return; }
-  let b = i * 8u;
-  let w = nodes[i].pos.w;
-  if (w > 0.0) {
-    let inv = 1.0 / P.fix;
-    let dx = vec3f(f32(atomicLoad(&acc[b])), f32(atomicLoad(&acc[b + 1u])), f32(atomicLoad(&acc[b + 2u]))) * inv;
-    let dp = vec3f(f32(atomicLoad(&acc[b + 3u])), f32(atomicLoad(&acc[b + 4u])), f32(atomicLoad(&acc[b + 5u]))) * inv;
-    var nd = nodes[i];
-    let x = nd.pos.xyz + dx;
-    let pv = nd.prev.xyz + dp;
-    var v = (x - pv) * P.invDt;
-    let s2 = dot(v, v);
-    if (s2 > P.maxSpeed * P.maxSpeed) { v = v * (P.maxSpeed / sqrt(s2)); }
-    nd.pos = vec4f(x, w);
-    nd.prev = vec4f(pv, nd.prev.w);
-    nd.vel = vec4f(v, nd.vel.w);
-    nodes[i] = nd;
+fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  let rec = bodyList[wid.x];
+  for (var i = rec.x + lid; i < rec.x + rec.y; i += ${WG}u) {
+    let b = i * 8u;
+    let w = nodes[i].pos.w;
+    if (w > 0.0) {
+      let inv = 1.0 / P.fix;
+      let dx = vec3f(f32(atomicLoad(&acc[b])), f32(atomicLoad(&acc[b + 1u])), f32(atomicLoad(&acc[b + 2u]))) * inv;
+      let dp = vec3f(f32(atomicLoad(&acc[b + 3u])), f32(atomicLoad(&acc[b + 4u])), f32(atomicLoad(&acc[b + 5u]))) * inv;
+      var nd = nodes[i];
+      let x = nd.pos.xyz + dx;
+      let pv = nd.prev.xyz + dp;
+      var v = (x - pv) * P.invDt;
+      let s2 = dot(v, v);
+      if (s2 > P.maxSpeed * P.maxSpeed) { v = v * (P.maxSpeed / sqrt(s2)); }
+      nd.pos = vec4f(x, w);
+      nd.prev = vec4f(pv, nd.prev.w);
+      nd.vel = vec4f(v, nd.vel.w);
+      nodes[i] = nd;
+      for (var k = 0u; k < 8u; k++) { atomicStore(&acc[b + k], 0); }
+    }
   }
-  for (var k = 0u; k < 8u; k++) { atomicStore(&acc[b + k], 0); }
 }
 `;
 

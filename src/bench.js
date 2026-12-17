@@ -9,7 +9,9 @@ const q = new URLSearchParams(location.search);
 const out = document.getElementById('out');
 const frames = +(q.get('frames') || 300);
 const solver = q.get('gpu') === '1' ? await GpuSolver.create() : null;
-const lines = [`backend ${solver ? 'GPU' : 'CPU'}`];
+if (solver && q.get('skip')) for (const k of q.get('skip').split(',')) solver.skip[k] = true;
+if (q.get('substeps')) globalThis.__substeps = +q.get('substeps');
+const lines = [`backend ${solver ? 'GPU' : 'CPU'} skip ${q.get('skip') || '-'} substeps ${q.get('substeps') || 16}`];
 // stress=N: N cars in two rows driving head-on into each other
 const stress = +(q.get('stress') || 0);
 if (stress) SCENES = { [`stress${stress}`]: { build: (api) => {
@@ -22,6 +24,7 @@ const names = q.get('scene') ? [q.get('scene')] : Object.keys(SCENES);
 for (const name of names) {
   const sim = new Simulation();
   sim.world.gpu = solver;
+  if (globalThis.__substeps) sim.world.substeps = globalThis.__substeps;
   const proxy = { spawnVehicle: (p, pl, o) => sim.spawnVehicle(p, pl, o), spawnObstacle: (t, pl, o) => sim.spawnObstacle(t, pl, o) };
   SCENES[name].build(makeSceneAPI(proxy, () => ({ ...VEHICLE_PRESETS['轿车'] })));
   sim.playerInput = { throttle: 1, brake: 0, steer: 0, handbrake: 0 };

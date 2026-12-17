@@ -7,7 +7,7 @@
 // are read back. Vehicles, sleeping, spawning, breaking events etc. keep
 // using the CPU arrays unchanged.
 
-import { SHADERS, MAX_BOXES, WG, K } from './shaders.js';
+import { SHADERS, MAX_BOXES, WG, K, SHARED_NODES } from './shaders.js';
 
 const NODE_F = 16; // floats per node (64 B)
 const WHEEL_F = 16;
@@ -28,7 +28,9 @@ export class GpuSolver {
       if (!gpu) return null;
       const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) return null;
-      const device = await adapter.requestDevice();
+      // shared-memory beam solver needs 32 KB of workgroup storage
+      const shared = adapter.limits.maxComputeWorkgroupStorageSize >= 32768;
+      const device = await adapter.requestDevice(shared ? { requiredLimits: { maxComputeWorkgroupStorageSize: 32768 } } : {});
       const s = new GpuSolver(device);
       await s._init();
       return s;
@@ -45,6 +47,7 @@ export class GpuSolver {
     this.structVersion = -1;
     this.sweepBudget = 0.12; // m a node may travel between GPU broad-phase rebuilds
     this.lost = false;
+    this.skip = {}; // debug: {body, contacts, finish} skip kernels (benchmarking only)
     this.stats = { gpuMs: 0, segments: 0 };
     this.prof = { prep: 0, wait: 0, post: 0, n: 0 };
     device.lost?.then?.((info) => { this.lost = true; console.warn('GPU device lost', info?.message); });
@@ -59,6 +62,9 @@ export class GpuSolver {
       const errs = info?.messages?.filter((m) => m.type === 'error') ?? [];
       if (errs.length) throw new Error(`${name}: ${errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`);
       this.pipelines[name] = await d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' }, label: name });
+      if (name === 'body' && d.limits.maxComputeWorkgroupStorageSize >= 32768) {
+        this.pipelines.bodyShared = await d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'shared_main' }, label: 'bodyShared' });
+      }
     }
     this.paramBuf = d.createBuffer({ size: PARAM_BYTES, usage: 0x40 | CD }); // UNIFORM
     this.paramData = new ArrayBuffer(PARAM_BYTES);
@@ -87,11 +93,12 @@ export class GpuSolver {
     });
     this.bindGroups = {
       body: g(P.body, [[0, this.paramBuf], [1, B.nodes], [2, B.beams], [3, B.bstate], [4, B.topo], [5, B.bodyList], [6, B.wheels], [7, B.origins]]),
+      bodyShared: P.bodyShared && g(P.bodyShared, [[0, this.paramBuf], [1, B.nodes], [2, B.beams], [3, B.bstate], [4, B.topo], [5, B.bodyList], [6, B.wheels], [7, B.origins]]),
       triBox: g(P.triBox, [[0, this.paramBuf], [1, B.nodes], [2, B.tris], [3, B.tbox]]),
       collect: g(P.collect, [[0, this.paramBuf], [1, B.nodes], [3, B.queries], [4, B.origins], [5, B.tbox], [6, B.cand]]),
       detect: g(P.detect, [[0, this.paramBuf], [1, B.nodes], [2, B.tris], [3, B.queries], [4, B.origins], [5, B.contacts], [6, B.acc], [7, B.cand]]),
       solve: g(P.solve, [[0, this.paramBuf], [1, B.nodes], [2, B.tris], [3, B.queries], [5, B.contacts], [6, B.acc]]),
-      finish: g(P.finish, [[0, this.paramBuf], [1, B.nodes], [2, B.acc]]),
+      finish: g(P.finish, [[0, this.paramBuf], [1, B.nodes], [2, B.acc], [3, B.bodyList]]),
     };
     return this.bindGroups;
   }
@@ -139,6 +146,7 @@ export class GpuSolver {
     this.nodeI = new Int32Array(this.nodeData);
     this.structVersion = W.structVersion;
     this.world = W;
+    this.fullUpload = true;
   }
 
   // triangles: a, b, c, depth bits (negative depth = hidden / torn off)
@@ -240,22 +248,38 @@ export class GpuSolver {
     const origins = new Float32Array(nBodies * 4);
     const list = new Uint32Array(nBodies * 4);
     const box = W.bBox;
-    let nAwake = 0;
-    for (let s = 0; s < nBodies; s++) {
-      const b = bodies[s], o = b.id * 6;
-      origins[s * 4] = Math.round((box[o] + box[o + 3]) / 2);
-      origins[s * 4 + 2] = Math.round((box[o + 2] + box[o + 5]) / 2);
-      if (!W.bSleep[b.id]) {
+    // awake bodies: the ones that fit workgroup memory first, then big ones
+    const cap = this.pipelines.bodyShared ? SHARED_NODES : 0;
+    let nAwake = 0, nSmall = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let s = 0; s < nBodies; s++) {
+        const b = bodies[s];
+        if (pass === 0) {
+          // sleepers keep the origin their GPU data was written with
+          if (this.fullUpload || !W.bSleep[b.id] || !b.gpuOrigin) {
+            const o = b.id * 6;
+            b.gpuOrigin = [Math.round((box[o] + box[o + 3]) / 2), Math.round((box[o + 2] + box[o + 5]) / 2)];
+          }
+          origins[s * 4] = b.gpuOrigin[0];
+          origins[s * 4 + 2] = b.gpuOrigin[1];
+        }
+        if (W.bSleep[b.id] || (b.nn <= cap) !== (pass === 0)) continue;
         list[nAwake * 4] = b.n0; list[nAwake * 4 + 1] = b.nn;
         list[nAwake * 4 + 2] = b.gpuColorTab; list[nAwake * 4 + 3] = b.colorStart.length - 1;
         nAwake++;
       }
+      if (pass === 0) nSmall = nAwake;
     }
-    // nodes
+    // nodes: awake bodies every segment; sleepers only when their state changed
     const F = this.nodeF, I = this.nodeI;
     const { x, y, z, vx, vy, vz, w, act, r, mu, nWheel } = W;
+    let runStart = -1, runEnd = -1;
+    const flush = () => { if (runStart >= 0) q.writeBuffer(this.buffers.nodes, runStart * NODE_F * 4, this.nodeData, runStart * NODE_F * 4, (runEnd - runStart) * NODE_F * 4); runStart = -1; };
     for (let s = 0; s < nBodies; s++) {
-      const b = bodies[s], ox = origins[s * 4], oz = origins[s * 4 + 2];
+      const b = bodies[s], awake = !W.bSleep[b.id];
+      if (!this.fullUpload && !awake && b.gpuAwake === false) { flush(); continue; }
+      b.gpuAwake = awake;
+      const ox = origins[s * 4], oz = origins[s * 4 + 2];
       for (let i = b.n0, e = b.n0 + b.nn; i < e; i++) {
         const o = i * NODE_F;
         const lx = x[i] - ox, ly = y[i], lz = z[i] - oz;
@@ -264,8 +288,11 @@ export class GpuSolver {
         F[o + 8] = vx[i]; F[o + 9] = vy[i]; F[o + 10] = vz[i]; F[o + 11] = mu[i];
         I[o + 12] = s; I[o + 13] = nWheel[i]; I[o + 14] = 0; I[o + 15] = 0;
       }
+      if (runStart < 0) runStart = b.n0;
+      runEnd = b.n0 + b.nn;
     }
-    q.writeBuffer(this.buffers.nodes, 0, this.nodeData, 0, nn * NODE_F * 4);
+    flush();
+    this.fullUpload = false;
     q.writeBuffer(this.buffers.origins, 0, origins);
     q.writeBuffer(this.buffers.bodyList, 0, list, 0, nAwake * 4);
     // wheels
@@ -290,7 +317,7 @@ export class GpuSolver {
     pf[4] = MAX_DEPEN_SPEED * dt; pf[5] = W.groundFriction; pf[6] = MAX_SPEED; pf[7] = FIX;
     const nBoxes = Math.min(W.boxes.length, MAX_BOXES);
     pu[8] = nQ; pu[9] = nn; pu[10] = nBoxes; pu[11] = nAwake;
-    pu[12] = W.nTris; pu[13] = K; pf[14] = every * dt * 1.5;
+    pu[12] = W.nTris; pu[13] = K; pf[14] = every * dt * 1.5; pu[15] = nSmall;
     for (let k = 0; k < nBoxes; k++) {
       const bx = W.boxes[k], R = bx.R, o = 16 + k * 20;
       pf[o] = bx.center[0]; pf[o + 1] = bx.center[1]; pf[o + 2] = bx.center[2]; pf[o + 3] = bx.friction;
@@ -321,18 +348,21 @@ export class GpuSolver {
     const G = this._bind(), P = this.pipelines;
     const enc = d.createCommandEncoder();
     const pass = enc.beginComputePass();
-    const gQ = Math.ceil(nQ / WG), gN = Math.ceil(nn / WG), gT = Math.ceil(W.nTris / WG);
+    const gQ = Math.ceil(nQ / WG), gT = Math.ceil(W.nTris / WG);
     for (let s = 0; s < m; s++) {
       if (nQ > 0 && s % every === 0) {
         pass.setPipeline(P.triBox); pass.setBindGroup(0, G.triBox); pass.dispatchWorkgroups(gT);
         pass.setPipeline(P.collect); pass.setBindGroup(0, G.collect); pass.dispatchWorkgroups(gQ);
       }
-      pass.setPipeline(P.body); pass.setBindGroup(0, G.body); pass.dispatchWorkgroups(nAwake);
-      if (nQ > 0) {
+      if (!this.skip.body) {
+        if (nSmall > 0) { pass.setPipeline(P.bodyShared); pass.setBindGroup(0, G.bodyShared); pass.dispatchWorkgroups(nSmall); }
+        if (nAwake > nSmall) { pass.setPipeline(P.body); pass.setBindGroup(0, G.body); pass.dispatchWorkgroups(nAwake - nSmall); }
+      }
+      if (nQ > 0 && !this.skip.contacts) {
         pass.setPipeline(P.detect); pass.setBindGroup(0, G.detect); pass.dispatchWorkgroups(gQ);
         pass.setPipeline(P.solve); pass.setBindGroup(0, G.solve); pass.dispatchWorkgroups(gQ);
       }
-      pass.setPipeline(P.finish); pass.setBindGroup(0, G.finish); pass.dispatchWorkgroups(gN);
+      if (!this.skip.finish) { pass.setPipeline(P.finish); pass.setBindGroup(0, G.finish); pass.dispatchWorkgroups(nAwake); }
     }
     pass.end();
     for (const [src, so, dst, bytes] of copies) enc.copyBufferToBuffer(this.buffers[src], so, read, dst, bytes);
