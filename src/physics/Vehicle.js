@@ -7,7 +7,7 @@ export class Vehicle {
     this.body = body;
     this.params = body.meta.params;
     this.wheels = body.meta.wheels;
-    this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
+    this.input = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0 };
     this.steer = 0;
     this.autopilot = null; // {speed: m/s, heading: [x,z]}
     this.frame = { pos: [0, 0, 0], fwd: [1, 0, 0], right: [0, 0, 1], up: [0, 1, 0] };
@@ -43,7 +43,7 @@ export class Vehicle {
     this.updateFrame();
     const P = this.params;
     const inp = { ...this.input };
-    if (this.autopilot || inp.throttle || inp.brake || inp.steer) this.world.wake(this.body);
+    if (this.autopilot || inp.throttle || inp.brake || inp.steer || inp.boost) this.world.wake(this.body);
 
     if (this.autopilot) {
       const ap = this.autopilot;
@@ -63,7 +63,7 @@ export class Vehicle {
     // engine: constant power curve, traction-limited inside the tire model
     const v = Math.abs(this.speed);
     const g = 9.81;
-    const maxForce = P.mass * g * 1.1;
+    const maxForce = P.mass * g * 2.0; // engine/gearing limit; tyres limit further via μN
     let drive = 0, brake = 0;
     if (inp.throttle > 0) drive = inp.throttle * Math.min(maxForce, (P.power * 1000) / Math.max(v, 2));
     if (inp.brake > 0) {
@@ -86,6 +86,17 @@ export class Vehicle {
       const n = w.phys.node, W = this.world;
       const vl = W.vx[n] * w.phys.dir[0] + W.vy[n] * w.phys.dir[1] + W.vz[n] * w.phys.dir[2];
       if (!(w.phys.brake > 0.2 && w.phys.contact)) w.spin += (vl * dt) / P.wheelRadius;
+    }
+
+    // nitro: a thrust force on the whole chassis (external force, so the
+    // collision/momentum physics stays consistent), ~1.2 g extra
+    if (inp.boost) {
+      const a = 12 * inp.boost;
+      const W = this.world, f = this.frame.fwd;
+      for (let i = this.body.n0; i < this.body.n0 + this.body.nn; i++) {
+        if (W.w[i] === 0) continue;
+        W.vx[i] += f[0] * a * dt; W.vy[i] += f[1] * a * dt; W.vz[i] += f[2] * a * dt;
+      }
     }
 
     // aerodynamic drag  F = ½ ρ Cd A v², applied as a mass-proportional decel

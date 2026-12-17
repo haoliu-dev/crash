@@ -35,12 +35,12 @@ function finalize(world, vb, opts) {
 
 // ------------------------------------------------------------------ vehicles
 export const VEHICLE_PRESETS = {
-  轿车: { length: 4.5, width: 1.8, height: 1.45, clearance: 0.3, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.28, cabinEnd: 0.7, mass: 1400, strength: 1, color: '#c0392b', wheelRadius: 0.33, power: 150, drive: 'RWD', grip: 1.0, slope: true },
-  SUV: { length: 4.7, width: 1.95, height: 1.8, clearance: 0.42, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.2, cabinEnd: 0.72, mass: 2100, strength: 1.3, color: '#2c3e50', wheelRadius: 0.4, power: 220, drive: 'AWD', grip: 1.0, slope: true },
-  跑车: { length: 4.4, width: 1.95, height: 1.15, clearance: 0.2, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.32, cabinEnd: 0.66, mass: 1300, strength: 1.1, color: '#f1c40f', wheelRadius: 0.34, power: 420, drive: 'RWD', grip: 1.2, slope: true },
-  微型车: { length: 3.3, width: 1.5, height: 1.55, clearance: 0.25, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.18, cabinEnd: 0.8, mass: 850, strength: 0.8, color: '#27ae60', wheelRadius: 0.28, power: 50, drive: 'FWD', grip: 0.95, slope: true },
-  巴士: { length: 10.5, width: 2.5, height: 3.1, clearance: 0.4, lowerLayers: 2, cabinLayers: 2, cabinStart: 0.0, cabinEnd: 1.0, mass: 12000, strength: 2.0, color: '#e67e22', wheelRadius: 0.5, power: 260, drive: 'RWD', grip: 0.9, slope: false },
-  卡车: { length: 7.5, width: 2.4, height: 3.0, clearance: 0.45, lowerLayers: 3, cabinLayers: 2, cabinStart: 0.72, cabinEnd: 1.0, mass: 8000, strength: 2.0, color: '#2980b9', wheelRadius: 0.5, power: 300, drive: 'RWD', grip: 0.9, slope: false },
+  轿车: { length: 4.5, width: 1.8, height: 1.45, clearance: 0.3, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.28, cabinEnd: 0.7, mass: 1400, strength: 1, color: '#c0392b', wheelRadius: 0.33, power: 260, drive: 'AWD', grip: 1.3, slope: true },
+  SUV: { length: 4.7, width: 1.95, height: 1.8, clearance: 0.42, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.2, cabinEnd: 0.72, mass: 2100, strength: 1.3, color: '#2c3e50', wheelRadius: 0.4, power: 340, drive: 'AWD', grip: 1.3, slope: true },
+  跑车: { length: 4.4, width: 1.95, height: 1.15, clearance: 0.2, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.32, cabinEnd: 0.66, mass: 1300, strength: 1.1, color: '#f1c40f', wheelRadius: 0.34, power: 650, drive: 'AWD', grip: 1.6, slope: true },
+  微型车: { length: 3.3, width: 1.5, height: 1.55, clearance: 0.25, lowerLayers: 2, cabinLayers: 1, cabinStart: 0.18, cabinEnd: 0.8, mass: 850, strength: 0.8, color: '#27ae60', wheelRadius: 0.28, power: 140, drive: 'AWD', grip: 1.3, slope: true },
+  巴士: { length: 10.5, width: 2.5, height: 3.1, clearance: 0.4, lowerLayers: 2, cabinLayers: 2, cabinStart: 0.0, cabinEnd: 1.0, mass: 12000, strength: 2.0, color: '#e67e22', wheelRadius: 0.5, power: 650, drive: 'RWD', grip: 1.2, slope: false },
+  卡车: { length: 7.5, width: 2.4, height: 3.0, clearance: 0.45, lowerLayers: 3, cabinLayers: 2, cabinStart: 0.72, cabinEnd: 1.0, mass: 8000, strength: 2.0, color: '#2980b9', wheelRadius: 0.5, power: 550, drive: 'AWD', grip: 1.1, slope: false },
 };
 
 /**

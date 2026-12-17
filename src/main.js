@@ -187,7 +187,7 @@ gui.close();
 // The game always owns the keyboard. Panel inputs keep focus only while the
 // user is typing a number; any driving key hands control straight back.
 const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
-  'KeyC', 'KeyP', 'KeyT', 'KeyR', 'KeyQ', 'KeyE', 'Escape']);
+  'KeyC', 'KeyP', 'KeyT', 'KeyR', 'KeyQ', 'KeyE', 'Escape', 'ShiftLeft', 'ShiftRight']);
 const isTextField = (el) => el && el.tagName === 'INPUT' && (el.type === 'text' || el.type === 'number');
 function releaseFocus() {
   const el = document.activeElement;
@@ -212,6 +212,7 @@ function sendInput() {
     brake: keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0,
     steer: (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0),
     handbrake: keys.has('Space') ? 1 : 0,
+    boost: keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0,
   });
 }
 window.addEventListener('keydown', (e) => {
