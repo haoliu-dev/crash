@@ -5,8 +5,11 @@
 ```bash
 npm install
 npm run dev            # http://localhost:5173
-npm run test:physics   # 物理回归测试（Node）
+npm run test:physics   # 物理回归测试（Node，CPU 求解器）
+deno run -A tests/physics.test.js --gpu   # 同一套测试跑在 WebGPU 求解器上
 ```
+在线试玩：https://haoliu-dev.github.io/crash/ （推送 main 后由 GitHub Actions 自动测试并发布）。
+开发时 `/bench.html?gpu=1`（或 `&stress=40` 车辆对撞压力测试）可以对比 CPU / GPU 性能。
 
 ## 操作
 - W/S 油门·刹车/倒车，A/D 转向，空格 手刹，R 扶正车辆
@@ -20,6 +23,12 @@ npm run test:physics   # 物理回归测试（Node）
 - 物理在 **Web Worker** 中运行（`src/physics/worker.js` + `Simulation.js`），主线程只负责渲染和相机；
   物理跟不上时模拟会短暂变慢，而画面不会卡住。
 - 预设场景（`src/scenes.js`）中的物体生成时处于休眠状态，被运动物体碰到才开始计算。
+- **GPU 物理（WebGPU，`src/physics/gpu/`）**：支持的浏览器默认启用，「高级设置 → 物理」可切回 CPU；不支持时自动用 CPU。
+  - 每帧一次往返：CPU 只做物体级粗筛（包围盒）、车辆控制、休眠和事件，整帧所有子步在 GPU 上算完再读回。
+  - 每个醒着的物体一个工作组：积分 → 按图着色分批解梁（同色的梁不共享节点，可并行，颜色之间 Gauss–Seidel）→ 地面 / 跳台 / 轮胎。
+  - 碰撞：GPU 每隔几个子步重建「节点 → 最近 16 个三角形」候选表；接触用质量分裂（mass splitting）的并行 XPBD，原子定点累加，动量守恒。
+  - 坐标相对每个物体的整数原点存储，f32 在整个地图内都保持约 1 µm 精度。
+  - 实测（Apple M 系列，Chrome）：40 辆车对撞 CPU 47 ms/帧 → GPU 9 ms/帧；120 辆车约 20 ms/帧。
 
 ## 物理模型（`src/physics/`）
 - **World.js** — XPBD 小步长求解（默认 16 子步/帧，子步长度固定，慢动作不改变材料行为）

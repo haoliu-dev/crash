@@ -1,9 +1,16 @@
 import { World } from '../src/physics/World.js';
 import { buildVehicle, VEHICLE_PRESETS, buildConcreteWall, buildDummy, buildBrickWall } from '../src/physics/builders.js';
 import { Vehicle } from '../src/physics/Vehicle.js';
+import { GpuSolver } from '../src/physics/gpu/GpuSolver.js';
+
+// `deno run -A tests/physics.test.js --gpu` runs the same checks on the WebGPU solver
+const args = globalThis.Deno?.args ?? globalThis.process?.argv ?? [];
+const solver = args.includes('--gpu') ? await GpuSolver.create() : null;
+if (args.includes('--gpu') && !solver) { console.log('FAIL no WebGPU'); globalThis.Deno?.exit(1); }
+console.log(`backend: ${solver ? 'GPU' : 'CPU'}`);
 
 const dt = 1 / 60;
-function run(world, secs, each) { const n = Math.round(secs / dt); for (let i = 0; i < n; i++) { each && each(i * dt); world.step(dt); } }
+async function run(world, secs, each) { world.gpu = solver; const n = Math.round(secs / dt); for (let i = 0; i < n; i++) { each && each(i * dt); await world.stepAsync(dt); } }
 let fails = 0;
 const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${info ?? ''}`); if (!ok) fails++; };
 
@@ -14,7 +21,7 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   const car = new Vehicle(w, body);
   console.log('car nodes', body.nn, 'beams', body.nb, 'tris', body.nt);
   const t0 = performance.now();
-  run(w, 3, () => car.update(dt));
+  await run(w, 3, () => car.update(dt));
   const ms = (performance.now() - t0) / 180;
   car.updateFrame();
   const v = w.bodyVelocity(body);
@@ -23,16 +30,16 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   check('car not damaged at rest', car.damage() < 0.02, `dmg=${car.damage().toFixed(3)}`);
   // 2. drive forward
   car.input.throttle = 1;
-  run(w, 5, () => car.update(dt));
+  await run(w, 5, () => car.update(dt));
   car.updateFrame();
   check('car accelerates', car.speed > 15, `speed=${(car.speed*3.6).toFixed(1)} km/h pos=${car.frame.pos.map(x=>x.toFixed(1))} dmg=${car.damage().toFixed(3)}`);
   car.input.throttle = 0; car.input.steer = 1;
-  run(w, 2, () => car.update(dt));
+  await run(w, 2, () => car.update(dt));
   car.updateFrame();
   check('car turns', Math.abs(car.frame.fwd[2]) > 0.3, `fwd=${car.frame.fwd.map(x=>x.toFixed(2))} up=${car.frame.up[1].toFixed(2)}`);
   car.input.steer = 0; car.input.brake = 1;
   let minSpeed = 1e9, tStop = -1;
-  run(w, 4, (t) => { car.update(dt); car.updateFrame(); if (Math.abs(car.speed) < minSpeed) { minSpeed = Math.abs(car.speed); if (minSpeed < 0.5 && tStop < 0) tStop = t; } });
+  await run(w, 4, (t) => { car.update(dt); car.updateFrame(); if (Math.abs(car.speed) < minSpeed) { minSpeed = Math.abs(car.speed); if (minSpeed < 0.5 && tStop < 0) tStop = t; } });
   check('car brakes to stop', minSpeed < 0.5, `minSpeed=${minSpeed.toFixed(2)} t=${tStop.toFixed(2)}s`);
 }
 
@@ -44,7 +51,7 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   buildConcreteWall(w, { position: [8, 0, 0], yaw: Math.PI / 2 }, { strength: 3 });
   let maxV = 0;
   const t0 = performance.now();
-  run(w, 2.5, () => { car.update(dt); for (let i = 0; i < w.nNodes; i++) maxV = Math.max(maxV, Math.hypot(w.vx[i], w.vy[i], w.vz[i])); });
+  await run(w, 2.5, () => { car.update(dt); for (let i = 0; i < w.nNodes; i++) maxV = Math.max(maxV, Math.hypot(w.vx[i], w.vy[i], w.vz[i])); });
   const ms = (performance.now() - t0) / 150;
   car.updateFrame();
   check('car stopped by wall', car.frame.pos[0] < 8 && Math.abs(car.speed) < 3, `x=${car.frame.pos[0].toFixed(2)} speed=${car.speed.toFixed(2)} maxV=${maxV.toFixed(1)} ms/frame=${ms.toFixed(2)} pairs=${w.stats.pairs}`);
@@ -57,10 +64,10 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
 // 4. momentum conservation in free-space collision (gravity off)
 {
   const w = new World(); w.gravity = 0;
-  const a = buildVehicle(w, VEHICLE_PRESETS['轿车'], { position: [-4, 2, 0], yaw: 0, velocity: [15, 0, 0] });
-  const b = buildVehicle(w, VEHICLE_PRESETS['微型车'], { position: [4, 2, 0.4], yaw: Math.PI, velocity: [-10, 0, 0] });
+  const a = buildVehicle(w, VEHICLE_PRESETS['轿车'], { position: [-4, 6, 0], yaw: 0, velocity: [15, 0, 0] });
+  const b = buildVehicle(w, VEHICLE_PRESETS['微型车'], { position: [4, 6, 0.4], yaw: Math.PI, velocity: [-10, 0, 0] });
   const p0 = w.momentum();
-  run(w, 1.5);
+  await run(w, 1.5);
   const p1 = w.momentum();
   check('momentum conserved', Math.abs(p1.mx - p0.mx) / Math.abs(p0.mx) < 0.02 && Math.abs(p1.mz) < 0.02 * Math.abs(p0.mx), `p0=${p0.mx.toFixed(0)} p1=${p1.mx.toFixed(0)},${p1.my.toFixed(0)},${p1.mz.toFixed(0)} KE ${p0.ke.toFixed(0)}→${p1.ke.toFixed(0)}`);
   const va = w.bodyVelocity(a), vb = w.bodyVelocity(b);
@@ -73,7 +80,7 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   const d = buildDummy(w, { position: [0, 0, 0], yaw: 0 });
   buildBrickWall(w, { position: [5, 0, 0], yaw: 0 });
   const t0 = performance.now();
-  run(w, 3);
+  await run(w, 3);
   const ms = (performance.now() - t0) / 180;
   let top = 0; for (let i = d.n0; i < d.n0 + d.nn; i++) top = Math.max(top, w.y[i]);
   check('dummy stands', top > 1.6, `head=${top.toFixed(2)} nodes=${d.nn}`);
@@ -85,7 +92,7 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   const { buildBuilding } = await import('../src/physics/builders.js');
   const w = new World();
   const b = buildBuilding(w, { position: [0, 0, 0], yaw: 0 });
-  run(w, 3);
+  await run(w, 3);
   check('building intact at rest', b.broken === 0, `broken=${b.broken} beams=${b.nb}`);
   check('building asleep', w.isSleeping(b), `awake=${w.stats.awake}`);
 }
@@ -93,11 +100,11 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
 {
   const w = new World();
   const bricks = buildBrickWall(w, { position: [10, 0, 0], yaw: Math.PI / 2 }, { cols: 6, rows: 5 });
-  run(w, 2);
+  await run(w, 2);
   check('wall asleep before impact', bricks.every((b) => w.isSleeping(b)), `awake=${w.stats.awake}`);
   const body = buildVehicle(w, VEHICLE_PRESETS['轿车'], { position: [-10, 0.05, 0], yaw: 0, velocity: [40 / 3.6, 0, 0] });
   const t0 = performance.now();
-  run(w, 3);
+  await run(w, 3);
   const ms = (performance.now() - t0) / 180;
   const moved = bricks.filter((b) => Math.abs(w.bodyCenter(b)[0] - 10) > 0.5).length;
   let minY = 1e9; for (let i = 0; i < w.nNodes; i++) minY = Math.min(minY, w.y[i]);
@@ -105,4 +112,4 @@ const check = (name, ok, info) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}
   check('nothing tunneled below ground', minY > -0.05, `minY=${minY.toFixed(3)}`);
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
-process.exit(fails ? 1 : 0);
+(globalThis.Deno ?? globalThis.process).exit(fails ? 1 : 0);

@@ -78,6 +78,8 @@ export class World {
     this.nRanges = 0;
     this.sleepEnabled = true;
 
+    this.structVersion = 0; // bumped on any topology change (GPU re-uploads static data)
+    this.gpu = null; // optional GpuSolver (WebGPU); see stepAsync
     this.onBeamBreak = null; // (bodyId, beamIndexInBody) => void
     this.stats = { pairs: 0, broken: 0 };
   }
@@ -192,9 +194,42 @@ export class World {
       meta: def.meta || {},
       broken: 0,
     };
+    this._colorBeams(body);
     this.bodies.push(body);
     this.bodyById.set(id, body);
+    this.structVersion++;
     return body;
+  }
+
+  // Greedy edge colouring: beams of one colour share no node, so the GPU can
+  // solve a whole colour in parallel (Gauss–Seidel across colours).
+  _colorBeams(body) {
+    const { n0, nn, b0, nb } = body;
+    const WORDS = 4; // up to 128 colours
+    const mask = new Uint32Array(nn * WORDS);
+    const color = new Uint8Array(nb);
+    let nColors = 0;
+    for (let j = 0; j < nb; j++) {
+      const a = (this.ba[b0 + j] - n0) * WORDS, b = (this.bb[b0 + j] - n0) * WORDS;
+      let c = 0;
+      for (let q = 0; q < WORDS; q++) {
+        const free = ~(mask[a + q] | mask[b + q]);
+        if (free !== 0) { c = q * 32 + (31 - Math.clz32(free & -free)); break; }
+        c = WORDS * 32 - 1;
+      }
+      color[j] = c;
+      mask[a + (c >> 5)] |= 1 << (c & 31);
+      mask[b + (c >> 5)] |= 1 << (c & 31);
+      if (c + 1 > nColors) nColors = c + 1;
+    }
+    const counts = new Int32Array(nColors);
+    for (let j = 0; j < nb; j++) counts[color[j]]++;
+    const start = new Int32Array(nColors + 1);
+    for (let c = 0; c < nColors; c++) start[c + 1] = start[c] + counts[c];
+    const order = new Int32Array(nb), fill = start.slice(0, nColors);
+    for (let j = 0; j < nb; j++) order[fill[color[j]]++] = j;
+    body.colorOrder = order; // local beam indices sorted by colour
+    body.colorStart = start; // nColors + 1 offsets into colorOrder
   }
 
   /** Registers a wheel node for the tire model. Returns wheel record. */
@@ -212,6 +247,7 @@ export class World {
     };
     this.nWheel[node] = this.wheels.length;
     this.wheels.push(wh);
+    this.structVersion++;
     return wh;
   }
 
@@ -325,6 +361,7 @@ export class World {
     this.nWheel.fill(-1, 0, this.nNodes);
     keep.forEach((wh, i) => { this.nWheel[wh.node] = i; });
     this.nPairs = 0;
+    this.structVersion++;
   }
 
   clear() {
@@ -335,6 +372,13 @@ export class World {
     this.boxes = [];
     this.nPairs = 0;
     this.nWheel.fill(-1);
+    this.structVersion++;
+  }
+
+  /** Frame step on the GPU when available, else the CPU solver. */
+  async stepAsync(frameDt) {
+    if (this.gpu) return this.gpu.step(this, frameDt);
+    this.step(frameDt);
   }
 
   // ------------------------------------------------------------ simulation
@@ -479,7 +523,10 @@ export class World {
     this.stats.pairs = 0;
     if (awake.length === 0 || relevant.length < 2) return;
 
-    const invH = 1 / this.cellSize;
+    // cells grow with the largest sweep so fast triangles stay within a few cells
+    let maxSweep = 0;
+    for (const b of awake) for (let i = b.n0, e = b.n0 + b.nn; i < e; i++) if (sweep[i] > maxSweep) maxSweep = sweep[i];
+    const invH = 1 / Math.max(this.cellSize, maxSweep * 1.2);
     let T = 0;
     for (const b of relevant) T += b.nt;
     let size = 1024;

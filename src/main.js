@@ -17,6 +17,7 @@ const state = {
   blastStrength: 25,
   slowScale: 0.15,
   substeps: 16,
+  gpu: true,
   friction: 0.9,
 };
 const veh = { preset: '轿车', ...VEHICLE_PRESETS['轿车'] };
@@ -180,6 +181,7 @@ fTool.close();
 const fPhys = gui.addFolder('物理');
 fPhys.add(state, 'substeps', 8, 40, 1).name('子步/帧（精度↔速度）').onChange((v) => game.setPhysics('substeps', v));
 fPhys.add(state, 'friction', 0.2, 1.2, 0.05).name('地面摩擦系数').onChange((v) => game.setPhysics('friction', v));
+fPhys.add(state, 'gpu').name('GPU 加速（WebGPU）').onChange((v) => game.setPhysics('gpu', v));
 fPhys.close();
 gui.close();
 
@@ -327,7 +329,8 @@ function frame(now) {
     elDmg.style.width = p ? `${(p.damage * 100).toFixed(0)}%` : '0%';
     const s = game.stats;
     if (s.nodes !== undefined) {
-      elStats.textContent = `FPS ${fps.toFixed(0)} · 物理 ${s.physMs.toFixed(1)} ms · 活动 ${s.awake}/${s.bodies} 物体 · 节点 ${s.nodes} · 梁 ${s.beams} · 断裂 ${s.broken}`;
+      const be = s.backend === 'GPU' ? 'GPU' : (s.gpuAvailable ? 'CPU' : 'CPU（无 WebGPU）');
+      elStats.textContent = `FPS ${fps.toFixed(0)} · 物理 ${be} ${s.physMs.toFixed(1)} ms · 活动 ${s.awake}/${s.bodies} 物体 · 节点 ${s.nodes} · 梁 ${s.beams} · 断裂 ${s.broken}`;
     }
   }
   requestAnimationFrame(frame);

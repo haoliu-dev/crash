@@ -165,17 +165,34 @@ export class Simulation {
       const t = body.t0 + body.render.faces[fi].tri0;
       W.tAlive[t] = 0;
       W.tAlive[t + 1] = 0;
+      W.triDirty = true;
       this.events.hidden.push(body.id, fi);
     }
   }
 
   // ------------------------------------------------------------ stepping
   step(dt) {
+    const t0 = this._preStep(dt);
+    this.world.step(dt);
+    this._postStep(t0);
+  }
+
+  /** Same as step(), on the GPU solver when one is attached to the world. */
+  async stepAsync(dt) {
+    const t0 = this._preStep(dt);
+    await this.world.stepAsync(dt);
+    this._postStep(t0);
+  }
+
+  _preStep(dt) {
     const t0 = performance.now();
     const player = this.vehicles.get(this.playerId);
     if (player && !player.autopilot) Object.assign(player.input, this.playerInput);
     for (const v of this.vehicles.values()) v.update(dt);
-    this.world.step(dt);
+    return t0;
+  }
+
+  _postStep(t0) {
     // drop things that fell off the world
     for (const b of [...this.world.bodies]) if (this.world.y[b.n0] < -50) this.remove(b.id);
     this.stepCount++;
